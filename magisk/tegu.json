@@ -1,7 +1,7 @@
 {
   "version": 2,
   "full": {
-    "location_ota": "https://github.com/planetaltitude/ota/releases/download/2026100601/tegu-2026100601-d0efecd-magisk-v30.7.zip",
-    "location_csig": "https://github.com/planetaltitude/ota/releases/download/2026100601/tegu-2026100601-d0efecd-magisk-v30.7.zip.csig"
+    "location_ota": "https://github.com/planetaltitude/ota/releases/download/2026113001/tegu-2026113001-1ba3d19-magisk-v31.1.zip",
+    "location_csig": "https://github.com/planetaltitude/ota/releases/download/2026113001/tegu-2026113001-1ba3d19-magisk-v31.1.zip.csig"
   }
 }
