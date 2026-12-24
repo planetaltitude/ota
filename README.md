@@ -7,5 +7,8 @@ See [Building a rooted Pixel phone](https://github.com/planetaltitude/dnswhiteli
 
 This repo executes the builds for the actual OTAs.
 
+Outstanding issues: 
+- Add key to Auditor to let Auditor verify builds.
+
 You can find the OTA server URLs here:  
-https://rooted-graphene.github.io/ota/
+https://planetaltitude.github.io/ota/
