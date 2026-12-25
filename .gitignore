@@ -1,1 +1,3 @@
 /.idea/
+# check-ota.sh --web report output
+check-ota-report.html
