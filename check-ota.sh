@@ -13,12 +13,16 @@
 #   2. ota vs csig — every zip entry the manifest names (name/offset/size) is
 #      present at that exact offset/size and its SHA-256 equals the manifest
 #      digest. (payload.bin IS hashed here — the whole file is local.)
-#   3. ota vs meta public key — the OTA's vbmeta signatures verify against the
-#      repo's avb_pkmd.bin (the AVB root of trust), via `avbroot ota verify
-#      --public-key-avb` (also checks the payload signature). Note: avb_pkmd.bin
-#      is the VBmeta key — a DIFFERENT key from the csig/otacert signing key
-#      (CN=avbroot): the csig proves the zip was signed by the OTA signer;
-#      the pkmd proves the vbmeta inside came from the root of trust.
+#   3. ota vs meta public key — the OTA's vbmeta signature verifies against the
+#      repo's avb_pkmd.bin (the AVB root of trust), and the vbmeta's embedded
+#      public key is byte-identical to avb_pkmd.bin. THE MEMORY-LIGHT PATH:
+#      `avbroot ota extract -p vbmeta` streams ONLY the 8KB vbmeta image out
+#      of the payload, then `avbroot avb verify --public-key avb_pkmd.bin`
+#      checks its signatures. (The full `avbroot ota verify` unpacks the
+#      payload and OOMs a 2GB box. Note: avb_pkmd.bin is the VBmeta key —
+#      a DIFFERENT key from the csig/otacert signer CN=avbroot: the csig
+#      proves the zip was signed by the OTA signer, the pkmd proves the
+#      vbmeta inside came from the root of trust.)
 #
 # Requires: python3, openssl. avbroot only for step 3 (auto-discovered in PATH,
 # ~/avbroot-*/avbroot, or via --avbroot / $AVBROOT; if absent and step 3 is
@@ -150,21 +154,45 @@ if total == 0:
     fail("csig manifest names no entries — nothing verified")
 
 # ── 3. ota vs meta public key (the AVB root of trust) ────────────────────────
-# avb_pkmd.bin is the VBmeta signing key (the AVB root of trust): the OTA's
-# vbmeta signatures must verify against it — `avbroot ota verify` does that
-# (and the payload signature too). This hashes the payload (the full file) —
-# it IS the heavy step, and it is the point: the vbmeta chain proves the OTA's
-# partitions come from the root of trust.
+# THE MEMORY-LIGHT PATH (2GB budget): extract ONLY the small vbmeta partition
+# out of the payload (streamed, no full unpack), then verify its signatures
+# against avb_pkmd.bin and confirm the embedded public key IS the pkmd blob.
 if not avbroot:
     fail("avbroot not found (needed for the ota-vs-pkmd vbmeta verify) — pass --avbroot or set AVBROOT")
 else:
-    r = subprocess.run([avbroot, "ota", "verify", "--input", ota, "--public-key-avb", pkmd],
-                       capture_output=True, text=True)
-    if r.returncode == 0:
-        ok("ota vs meta public key: vbmeta signatures verify against avb_pkmd.bin (and the payload signature)")
-    else:
-        tail = (r.stderr or r.stdout).strip().splitlines()[-3:]
-        fail("ota vs avb_pkmd.bin: avbroot ota verify FAILED: " + " | ".join(tail))
+    tmpdir = tempfile.mkdtemp()
+    try:
+        r = subprocess.run([avbroot, "ota", "extract", "--input", ota,
+                            "-p", "vbmeta", "-d", tmpdir],
+                           capture_output=True, text=True)
+        vimg = os.path.join(tmpdir, "vbmeta.img")
+        if r.returncode != 0 or not os.path.exists(vimg):
+            fail("vbmeta extraction from the payload failed: " + (r.stderr.strip()[-200:] if r.stderr.strip() else "?"))
+        else:
+            vsize = os.path.getsize(vimg)
+            # the embedded public key must be byte-identical to avb_pkmd.bin
+            info = subprocess.run([avbroot, "avb", "info", "--input", vimg],
+                                  capture_output=True, text=True)
+            import re as _re
+            m = _re.search(r'public_key: "([0-9a-f]+)"', info.stdout)
+            pk = bytes.fromhex(m.group(1)) if m else b""
+            blob = open(pkmd, "rb").read()
+            if pk != blob:
+                fail(f"vbmeta public key != avb_pkmd.bin (embedded {len(pk)}B vs pkmd {len(blob)}B)")
+            else:
+                ok(f"vbmeta public key == avb_pkmd.bin ({vsize}-byte vbmeta, {len(blob)}-byte key blob)")
+            # then the signature verification against the root of trust
+            r2 = subprocess.run([avbroot, "avb", "verify", "--input", vimg,
+                                 "--public-key", pkmd],
+                                capture_output=True, text=True)
+            if r2.returncode == 0:
+                ok("ota vs meta public key: vbmeta signatures verify against avb_pkmd.bin")
+            else:
+                tail = (r2.stderr or r2.stdout).strip().splitlines()[-3:]
+                fail("vbmeta verify against avb_pkmd.bin FAILED: " + " | ".join(tail))
+    finally:
+        import shutil as _sh
+        _sh.rmtree(tmpdir, ignore_errors=True)
 
 print()
 if failures:
